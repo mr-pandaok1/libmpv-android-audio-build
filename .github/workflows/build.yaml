@@ -1,50 +1,104 @@
-name: Build
+name: Build libmpv-fx
 
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build
+    name: Build (${{ matrix.abi }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            abi: arm64-v8a
+          - arch: armv7l
+            abi: armeabi-v7a
+          - arch: x86_64
+            abi: x86_64
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
       - name: Setup Java JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+
       - name: Symlink SDK
         working-directory: ./buildscripts
         run: |
-          mkdir sdk
+          mkdir -p sdk
           ln -s ${ANDROID_HOME} ./sdk/android-sdk-linux
-      - name: Bundle
+
+      - name: Download & Patch Dependencies
         working-directory: ./buildscripts
         run: |
-          ./bundle.sh
-      - name: Upload Artifact
+          ./download.sh
+          ./patch.sh
+
+      - name: Build libmpv (${{ matrix.abi }})
+        working-directory: ./buildscripts
+        run: |
+          ./build.sh --arch ${{ matrix.arch }}
+          ./sdk/android-sdk-linux/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip \
+            --strip-all "prefix/${{ matrix.abi }}/usr/local/lib/libmpv.so"
+          mkdir -p dist
+          cp "prefix/${{ matrix.abi }}/usr/local/lib/libmpv.so" "dist/libmpv-${{ matrix.abi }}.so"
+
+      - name: Verify Audio Filters in libmpv.so
+        working-directory: ./buildscripts
+        run: |
+          SO="dist/libmpv-${{ matrix.abi }}.so"
+          ls -lh "$SO"
+          for f in equalizer bass aecho alimiter extrastereo volume; do
+            if ! strings "$SO" | grep -q "enable-filter=${f}"; then
+              echo "MISSING FILTER: ${f}"
+              exit 1
+            fi
+          done
+          echo "All required FFmpeg audio filters verified in $SO!"
+
+      - name: Upload libmpv artifact
         uses: actions/upload-artifact@v4
         with:
-          name: artifact
-          path: |
-            ./buildscripts/*.jar
-            ./buildscripts/deps/media-kit-android-helper/app/build/outputs/apk/release/*.jar
-      - name: Upload Release
-        uses: softprops/action-gh-release@v1
-        if: github.ref == 'refs/heads/main'
+          name: libmpv-${{ matrix.abi }}
+          path: buildscripts/dist/libmpv-${{ matrix.abi }}.so
+
+  release:
+    name: Publish Release
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
         with:
-          draft: true
+          path: release-assets
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: release-assets
+        run: |
+          ls -lh
+          sha256sum libmpv-*.so > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.9-fx1
+          name: "libmpv-android-audio v1.1.9-fx1 (Bass/Reverb/Limiter FX)"
+          body: "Custom libmpv.so for Android audio with FFmpeg audio filters enabled: equalizer, bass, treble, lowpass, highpass, allpass, aecho, alimiter, acompressor, extrastereo, stereotools, volume, atempo, chorus."
+          draft: false
           prerelease: false
-          tag_name: "vnext"
           files: |
-            buildscripts/*.zip
-            buildscripts/deps/media-kit-android-helper/app/build/outputs/apk/release/*.jar
+            release-assets/libmpv-*.so
+            release-assets/SHA256SUMS.txt

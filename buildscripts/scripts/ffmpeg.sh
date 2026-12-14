@@ -159,6 +159,19 @@ cpuflags=
 	\
 	--enable-filter=overlay \
 	--enable-filter=equalizer \
+	--enable-filter=bass \
+	--enable-filter=treble \
+	--enable-filter=lowpass \
+	--enable-filter=highpass \
+	--enable-filter=allpass \
+	--enable-filter=aecho \
+	--enable-filter=alimiter \
+	--enable-filter=acompressor \
+	--enable-filter=extrastereo \
+	--enable-filter=stereotools \
+	--enable-filter=volume \
+	--enable-filter=atempo \
+	--enable-filter=chorus \
 	\
 	--enable-protocol=async \
 	--enable-protocol=cache \
